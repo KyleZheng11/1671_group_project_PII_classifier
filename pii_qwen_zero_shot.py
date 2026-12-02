@@ -63,10 +63,6 @@ SHUFFLE_SEED = 42       # same seed as evaluate_bert.py, so the shuffled test sp
 # Both LLM scripts reserve them, so zero-shot and few-shot are scored on exactly the same documents.
 SHOT_POOL_SIZE = 100
 
-# The prompt asks for one tag per whitespace-separated word. True = send the document as an explicit
-# list of those words (so the model can't miscount); False = send the sentence as one string.
-INPUT_AS_WORD_LIST = True
-
 # Tags land on whitespace-separated words, but the gold spans are more precise. A word like
 # "jane@x.com." would otherwise drag the final period into the span. True = strip punctuation
 # from the edges of each predicted span (brackets only when unbalanced, so "(412)" stays intact).
@@ -124,13 +120,6 @@ def split_words(text):
     return [m.group() for m in matches], [(m.start(), m.end()) for m in matches]
 
 
-def format_input(text, words):
-    """How the document is shown to the model (see INPUT_AS_WORD_LIST)."""
-    if INPUT_AS_WORD_LIST:
-        return json.dumps(words, ensure_ascii=False)
-    return json.dumps([text], ensure_ascii=False)
-
-
 def gold_char_spans(row):
     """Gold spans for one row: overlaps resolved and labels collapsed to our 8 categories,
     exactly as in classifier.py, so every system is scored against the same answers."""
@@ -148,7 +137,7 @@ def gold_char_spans(row):
 
 def build_prompt(base_prompt, text):
     words, _ = split_words(text)
-    return f"{base_prompt}\n\nInput\ntext = {format_input(text, words)}\n\nOutput\n"
+    return f"{base_prompt}\n\nInput\ntext = {json.dumps([text], ensure_ascii=False)}\n\nOutput\n"
 
 
 # =============================================================================
