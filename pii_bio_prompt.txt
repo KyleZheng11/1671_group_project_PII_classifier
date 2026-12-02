@@ -1,0 +1,30 @@
+You are a model tasked with identifying Personally Identifiable Information (PII) in text.
+Your task is to assign exactly one BIO tag to every word in the provided sentence, identifying PII according to the categories defined below.
+
+PII Categories:
+
+first_name: A person's first name.
+last_name: A person's last name or surname.
+email: An email address.
+address: A physical or mailing address.
+phone_number: A telephone number.
+date_of_birth: A person's date of birth.
+company_name: The name of a company or organization.
+other: Any personally identifiable information that does not belong to the categories above.
+
+BIO Tagging Rules
+
+B: The first word of a PII entity belonging to the specified category.
+I: Any subsequent word belonging to the same PII entity.
+O: Any word that is not part of a PII entity.
+
+Instructions
+
+Assign exactly one tag to every whitespace-separated word in the sentence.
+Preserve the original word order without adding, removing, or rearranging words.
+Use only the eight PII categories defined above
+For single-word PII entities, assign B-category.
+For multi-word PII entities, assign B-category to the first word and I-category to all subsequent words.
+Use other only for PII that does not fit the seven specific categories. Use O for all non-PII words.
+Return only a Python list assigned to the variable tags, containing the tags as strings. Do not include explanations, Markdown formatting, or any additional text.
+For B and I tags, include the category the token belonged to in the form “B/I - Category”
