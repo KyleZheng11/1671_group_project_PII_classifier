@@ -66,10 +66,6 @@ N_SHOTS = 10            # number of examples placed in the prompt
 MAX_SHOT_CHARS = 1500   # skip examples longer than this: every request carries all of them
 EXAMPLES_PATH = "qwen_few_shot_examples.txt"
 
-# The prompt asks for one tag per whitespace-separated word. True = send the document as an explicit
-# list of those words (so the model can't miscount); False = send the sentence as one string.
-INPUT_AS_WORD_LIST = True
-
 # Tags land on whitespace-separated words, but the gold spans are more precise. A word like
 # "jane@x.com." would otherwise drag the final period into the span. True = strip punctuation
 # from the edges of each predicted span (brackets only when unbalanced, so "(412)" stays intact).
@@ -127,13 +123,6 @@ def split_words(text):
     return [m.group() for m in matches], [(m.start(), m.end()) for m in matches]
 
 
-def format_input(text, words):
-    """How the document is shown to the model (see INPUT_AS_WORD_LIST)."""
-    if INPUT_AS_WORD_LIST:
-        return json.dumps(words, ensure_ascii=False)
-    return json.dumps([text], ensure_ascii=False)
-
-
 def gold_char_spans(row):
     """Gold spans for one row: overlaps resolved and labels collapsed to our 8 categories,
     exactly as in classifier.py, so every system is scored against the same answers."""
@@ -180,7 +169,7 @@ def build_examples_block(shots):
         text = row["text"]
         words, _ = split_words(text)
         tags = gold_word_tags(text, gold_char_spans(row))
-        blocks.append(f"Input\ntext = {format_input(text, words)}\n\nOutput\ntags = {json.dumps(tags)}")
+        blocks.append(f"Input\ntext = {json.dumps([text], ensure_ascii=False)}\n\nOutput\ntags = {json.dumps(tags)}")
     return "\n\n".join(blocks)
 
 
@@ -188,7 +177,7 @@ def build_prompt(base_prompt, examples_block, text):
     words, _ = split_words(text)
     return (
         f"{base_prompt}\n\nExamples\n\n{examples_block}\n\n"
-        f"Now tag the following text.\n\nInput\ntext = {format_input(text, words)}\n\nOutput\n"
+        f"Now tag the following text.\n\nInput\ntext = {json.dumps([text], ensure_ascii=False)}\n\nOutput\n"
     )
 
 
