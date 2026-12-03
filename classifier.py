@@ -20,17 +20,8 @@ import os
 import re
 from bisect import bisect_left
 
-import torch
 from datasets import load_dataset
 from seqeval.metrics import f1_score, precision_score, recall_score
-from transformers import (
-    AutoModelForTokenClassification,
-    AutoTokenizer,
-    DataCollatorForTokenClassification,
-    Trainer,
-    TrainingArguments,
-    set_seed,
-)
 
 # =============================================================================
 # SETTINGS (evaluate_bert.py imports these, so both files always agree)
@@ -219,6 +210,16 @@ def compute_metrics(eval_pred):
 # =============================================================================
 
 def train_bert(train_full):
+    import torch
+    from transformers import (
+        AutoModelForTokenClassification,
+        AutoTokenizer,
+        DataCollatorForTokenClassification,
+        Trainer,
+        TrainingArguments,
+        set_seed,
+    )
+
     set_seed(42)
 
     # Hold out a small validation set from train. It is used to pick the best epoch,

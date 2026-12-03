@@ -3,11 +3,9 @@ pii_qwen_zero_shot.py -- Zero-shot PII tagging with Qwen, scored the same way as
 
 What this file does, in order:
   1. Loads the Nemotron-PII test split and picks the SAME shuffled documents as evaluate_bert.py.
-  2. Builds a prompt: the shared base prompt (pii_bio_prompt.txt) plus the document to tag.
-  3. Sends each document to Qwen through the Pitt SCI OpenAI-compatible API. The model replies with
-     one BIO tag per whitespace-separated word.
-  4. Converts those word tags into character spans, then into the same regex-word BIO tags that BERT
-     uses (classifier.py), so the LLM and BERT are scored against identical gold labels.
+  2. Builds a prompt: the shared base prompt (pii_quote_prompt.txt) plus the document to tag.
+  3. Asks Qwen for exact PII quotes and their categories through the Pitt SCI API.
+  4. Maps quotes to character offsets and uses the same regex-word labels as BERT for scoring.
   5. Prints the same reports as evaluate_bert.py (token level, span level, confusion matrix,
      document-level leak rate, error samples) plus the exact-entity micro/macro metrics from the
      starter script, and saves the predictions and metrics to files.
@@ -19,10 +17,8 @@ Run:     python pii_qwen_zero_shot.py
 Quick test: N_DEV=5 python pii_qwen_zero_shot.py
 """
 
-import ast
 import json
 import os
-import re
 import time
 
 from datasets import load_dataset
@@ -42,7 +38,9 @@ from seqeval.metrics import (
 from seqeval.metrics.sequence_labeling import get_entities
 
 # Shared with the BERT pipeline, so gold labels are built by exactly the same code.
-from classifier import CATEGORIES, SELECTED_LABELS, create_bio_labels, resolve_overlaps
+from classifier import CATEGORIES, create_bio_labels
+
+from pii_qwen_quotes import gold_char_spans, quotes_to_spans
 
 # =============================================================================
 # SETTINGS
@@ -50,7 +48,7 @@ from classifier import CATEGORIES, SELECTED_LABELS, create_bio_labels, resolve_o
 
 MODEL = os.environ.get("MODEL", "qwen3.8")   # model name on the Pitt SCI server
 BASE_URL = "https://ol.sci.pitt.edu"
-PROMPT_PATH = "pii_bio_prompt.txt"           # the base prompt, kept in its own file
+PROMPT_PATH = "pii_quote_prompt.txt"           # the base prompt, kept in its own file
 
 # How many test documents to score. Override with:  N_DEV=50 python pii_qwen_zero_shot.py
 # N_DEV=0 scores everything (one API call per document, so this is slow). To compare with BERT on the
@@ -63,22 +61,8 @@ SHUFFLE_SEED = 42       # same seed as evaluate_bert.py, so the shuffled test sp
 # Both LLM scripts reserve them, so zero-shot and few-shot are scored on exactly the same documents.
 SHOT_POOL_SIZE = 100
 
-# Tags land on whitespace-separated words, but the gold spans are more precise. A word like
-# "jane@x.com." would otherwise drag the final period into the span. True = strip punctuation
-# from the edges of each predicted span (brackets only when unbalanced, so "(412)" stays intact).
-TRIM_PUNCTUATION = True
-
-PREDICTIONS_PATH = "qwen_zero_shot_predictions.jsonl"
-METRICS_PATH = "qwen_zero_shot_metrics.json"
-
-# The prompt calls the street-address category "address"; BERT's label is "street_address".
-PROMPT_NAME = {"street_address": "address"}
-ALIASES = {"address": "street_address"}
-
-TRIM_ALWAYS = set(".,;:!?\"'*`|<>")
-OPENER_OF = {")": "(", "]": "[", "}": "{"}
-CLOSER_OF = {"(": ")", "[": "]", "{": "}"}
-
+PREDICTIONS_PATH = "qwen_zero_shot_quotes_predictions.jsonl"
+METRICS_PATH = "qwen_zero_shot_quotes_metrics.json"
 
 # =============================================================================
 # STEP 1: API CALL (same call as session16_prompting.ipynb / the starter script)
@@ -102,7 +86,7 @@ def call_llm(client, prompt, retries=3, delay=5):
                 messages=[{"role": "user", "content": prompt}],
                 temperature=0,   # no randomness, so reruns give the same answers
             )
-            return response.choices[0].message.content or ""
+            return response
         except Exception as exc:
             last_error = exc
             if attempt < retries - 1:
@@ -114,126 +98,12 @@ def call_llm(client, prompt, retries=3, delay=5):
 # STEP 2: BUILD THE PROMPT
 # =============================================================================
 
-def split_words(text):
-    """Whitespace-separated words and their (start, end) character positions."""
-    matches = list(re.finditer(r"\S+", text))
-    return [m.group() for m in matches], [(m.start(), m.end()) for m in matches]
-
-
-def gold_char_spans(row):
-    """Gold spans for one row: overlaps resolved and labels collapsed to our 8 categories,
-    exactly as in classifier.py, so every system is scored against the same answers."""
-    spans = resolve_overlaps(ast.literal_eval(row["spans"]))
-    return [
-        {
-            "start": s["start"],
-            "end": s["end"],
-            "label": s["label"] if s["label"] in SELECTED_LABELS else "other",
-            "text": row["text"][s["start"]:s["end"]],
-        }
-        for s in spans
-    ]
-
-
 def build_prompt(base_prompt, text):
-    words, _ = split_words(text)
-    return f"{base_prompt}\n\nInput\ntext = {json.dumps([text], ensure_ascii=False)}\n\nOutput\n"
+    return f"{base_prompt}\n\nInput\n{json.dumps(text, ensure_ascii=False)}\n\nOutput\n"
 
 
 # =============================================================================
-# STEP 3: PARSE THE MODEL'S ANSWER  (tags per word  ->  character spans)
-# =============================================================================
-
-def extract_tags(raw):
-    """Pull the Python list out of the model's reply, tolerating a <think> block, code fences,
-    and a leading 'tags = '."""
-    raw = re.sub(r"<think>.*?</think>", "", raw, flags=re.S)  # Qwen3 models may print their reasoning first
-    raw = re.sub(r"```(?:python|json)?", "", raw)             # markdown fences, if the model added them
-    match = re.search(r"tags\s*=\s*(\[.*\])", raw, flags=re.S) or re.search(r"(\[.*\])", raw, flags=re.S)
-    if match is None:
-        raise ValueError("no list found in the model response")
-    try:
-        tags = ast.literal_eval(match.group(1))
-    except (ValueError, SyntaxError):
-        tags = json.loads(match.group(1))
-    if not isinstance(tags, list):
-        raise ValueError("the model response is not a list")
-    return tags
-
-
-def parse_tag(tag):
-    """'B-first_name' / 'B - first_name' / 'O'  ->  (prefix, category). Unknown categories become 'other'."""
-    tag = str(tag).strip()
-    if tag.upper() == "O" or not tag:
-        return ("O", None)
-    match = re.match(r"^([BIbi])\s*[-_:\s]\s*(.+)$", tag)
-    if match is None:
-        return ("O", None)   # not a recognisable tag
-    category = match.group(2).strip().lower().replace(" ", "_").replace("-", "_")
-    category = ALIASES.get(category, category)
-    if category not in CATEGORIES:
-        category = "other"
-    return (match.group(1).upper(), category)
-
-
-def fit_length(parsed, n_words):
-    """The model must return exactly one tag per word. If the count is off, pad with 'O' or cut,
-    and report it, because every tag after a miscount is shifted."""
-    if len(parsed) == n_words:
-        return parsed, "ok"
-    if len(parsed) > n_words:
-        return parsed[:n_words], "too_many_tags"
-    return parsed + [("O", None)] * (n_words - len(parsed)), "too_few_tags"
-
-
-def trim_span(text, start, end):
-    """Strip punctuation from the edges of a span. Brackets are only stripped when unbalanced."""
-    changed = True
-    while changed and start < end:
-        changed = False
-        span = text[start:end]
-        first, last = span[0], span[-1]
-        if first in TRIM_ALWAYS:
-            start, changed = start + 1, True
-        elif first in CLOSER_OF and span.count(first) > span.count(CLOSER_OF[first]):
-            start, changed = start + 1, True
-        elif last in TRIM_ALWAYS:
-            end, changed = end - 1, True
-        elif last in OPENER_OF and span.count(last) > span.count(OPENER_OF[last]):
-            end, changed = end - 1, True
-    return start, end
-
-
-def tags_to_spans(text, offsets, parsed_tags):
-    """Merge word tags into character spans: a B- starts a span, following I- of the same
-    category extend it, anything else ends it."""
-    spans = []
-
-    def close(item):
-        if item is None:
-            return
-        category, start, end = item
-        if TRIM_PUNCTUATION:
-            start, end = trim_span(text, start, end)
-        if end > start:
-            spans.append({"start": start, "end": end, "label": category, "text": text[start:end]})
-
-    current = None   # [category, start, end] of the span being built
-    for (start, end), (prefix, category) in zip(offsets, parsed_tags):
-        if prefix == "O":
-            close(current)
-            current = None
-        elif prefix == "I" and current is not None and current[0] == category:
-            current[2] = end
-        else:   # "B-x", or an "I-x" that continues nothing (treated as the start of a span)
-            close(current)
-            current = [category, start, end]
-    close(current)
-    return spans
-
-
-# =============================================================================
-# STEP 4: METRICS
+# STEP 3: METRICS
 # =============================================================================
 
 def safe_prf(tp, fp, fn):
@@ -349,7 +219,6 @@ def main():
     data = load_dataset("nvidia/Nemotron-PII")
     test_data = data["test"].select_columns(["text", "spans"]).shuffle(seed=SHUFFLE_SEED)
     n_eval = len(test_data) - SHOT_POOL_SIZE
-    shot_pool = test_data.select(range(n_eval, len(test_data)))
     eval_data = test_data.select(range(n_eval))
     if N_DEV:
         eval_data = eval_data.select(range(min(N_DEV, n_eval)))
@@ -363,26 +232,38 @@ def main():
 
     for i, row in enumerate(eval_data):
         text = row["text"]
-        words, offsets = split_words(text)
         prompt = build_prompt(base_prompt, text)
 
-        # Ask the model, then turn its answer into one (prefix, category) per word.
         raw, status = "", "ok"
+        finish_reason = None
+        token_usage = None
         try:
-            raw = call_llm(client, prompt)
+            response = call_llm(client, prompt)
+            if response.choices:
+                choice = response.choices[0]
+                raw = choice.message.content or ""
+                finish_reason = choice.finish_reason
+            if response.usage is not None:
+                token_usage = response.usage.model_dump(exclude_none=True)
+            print(f"  doc {i}: finish_reason={finish_reason} usage={token_usage}", flush=True)
         except RuntimeError as exc:
             status = "api_error"
             print(f"  doc {i}: {exc}")
 
-        parsed = [("O", None)] * len(words)   # fallback: predict "not PII" everywhere
+        pred_spans, rejected_quotes = [], 0
         if status == "ok":
-            try:
-                parsed, status = fit_length([parse_tag(t) for t in extract_tags(raw)], len(words))
-            except Exception:
-                status = "parse_error"
+            if not raw.strip():
+                status = "empty_response"
+            else:
+                try:
+                    pred_spans, rejected_quotes = quotes_to_spans(text, raw)
+                except ValueError:
+                    status = "parse_error"
+                else:
+                    if rejected_quotes:
+                        status = "invalid_quotes"
         status_counts[status] = status_counts.get(status, 0) + 1
 
-        pred_spans = tags_to_spans(text, offsets, parsed)
         gold_spans = gold_char_spans(row)
 
         # Convert both to BERT's regex-word BIO tags with the SAME function, so tokens line up.
@@ -398,6 +279,9 @@ def main():
             "index": i, "text": text, "status": status,
             "gold_entities": gold_spans, "predicted_entities": pred_spans,
             "raw_model_response": raw,
+            "rejected_quotes": rejected_quotes,
+            "finish_reason": finish_reason,
+            "token_usage": token_usage,
         })
         if (i + 1) % 10 == 0 or i + 1 == len(eval_data):
             print(f"Processed {i + 1}/{len(eval_data)}", flush=True)
@@ -410,8 +294,8 @@ def main():
     gold_item_count = sum(1 for labels in gold_labels for label in labels if label.startswith("B-"))
     print(f"\nDocuments tested: {len(documents)}   Gold PII items: {gold_item_count}")
     print("Model answer status:", status_counts)
-    print("  ok = one tag per word | too_many_tags / too_few_tags = miscounted (tags after the miscount are shifted)")
-    print("  parse_error = reply was not a readable list | api_error = request failed (scored as 'no PII found')")
+    print("  ok = all quotes matched | invalid_quotes = some entries were skipped")
+    print("  empty_response / parse_error / api_error = scored as no PII found")
 
     # Token-level metrics ignore B-/I- (so "B-email" and "I-email" both count as "email").
     flat_gold = [l if l == "O" else l[2:] for labels in gold_labels for l in labels]

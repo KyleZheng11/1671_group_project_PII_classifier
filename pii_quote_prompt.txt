@@ -1,0 +1,13 @@
+Find all PII in the document. Copy each PII span exactly as it appears and assign it one category.
+
+Categories:
+first_name: A person's first name.
+last_name: A person's last name or surname.
+email: An email address.
+street_address: A physical or mailing address.
+phone_number: A telephone number.
+date_of_birth: A person's date of birth.
+company_name: The name of a company or organization.
+other: Personally identifiable information outside the seven categories above.
+
+Return only a JSON array of objects with "text" and "category" keys. Copy the exact spelling, capitalization, and spacing from the document. Include only the PII itself. List spans in document order and include one entry per occurrence, even when the same PII appears more than once. If there is no PII, return [].

@@ -1,0 +1,125 @@
+{
+  "model": "qwen3.8",
+  "mode": "few_shot",
+  "n_shots": 10,
+  "documents_evaluated": 200,
+  "response_status_counts": {
+    "ok": 200
+  },
+  "token_level_micro": {
+    "precision": 0.94978838014621,
+    "recall": 0.736426014319809,
+    "f1": 0.8296084691648462
+  },
+  "span_level_micro": {
+    "precision": 0.9258777633289987,
+    "recall": 0.7802739726027397,
+    "f1": 0.8468629200118942
+  },
+  "document_leak": {
+    "documents_with_pii": 200,
+    "strict_leak_rate": 0.7,
+    "redaction_leak_rate": 0.66,
+    "strict_leak_by_category": {
+      "first_name": 0.03409090909090909,
+      "last_name": 0.014492753623188406,
+      "email": 0.022222222222222223,
+      "street_address": 0.1,
+      "phone_number": 0.0,
+      "date_of_birth": 0.022222222222222223,
+      "company_name": 0.0,
+      "other": 0.702020202020202
+    }
+  },
+  "exact_entity": {
+    "exact_entity_micro": {
+      "precision": 0.9223803363518758,
+      "recall": 0.7813698630136986,
+      "f1": 0.8460397508157815,
+      "support": 1825,
+      "tp": 1426,
+      "fp": 120,
+      "fn": 399
+    },
+    "exact_entity_macro": {
+      "precision": 0.9026059381470903,
+      "recall": 0.9363069765249249,
+      "f1": 0.9119310541134591
+    },
+    "per_label": {
+      "company_name": {
+        "precision": 0.7662337662337663,
+        "recall": 1.0,
+        "f1": 0.8676470588235293,
+        "support": 118,
+        "tp": 118,
+        "fp": 36,
+        "fn": 0
+      },
+      "date_of_birth": {
+        "precision": 1.0,
+        "recall": 0.9791666666666666,
+        "f1": 0.9894736842105264,
+        "support": 48,
+        "tp": 47,
+        "fp": 0,
+        "fn": 1
+      },
+      "email": {
+        "precision": 0.990990990990991,
+        "recall": 0.9821428571428571,
+        "f1": 0.9865470852017937,
+        "support": 112,
+        "tp": 110,
+        "fp": 1,
+        "fn": 2
+      },
+      "first_name": {
+        "precision": 0.9702970297029703,
+        "recall": 0.9849246231155779,
+        "f1": 0.9775561097256857,
+        "support": 199,
+        "tp": 196,
+        "fp": 6,
+        "fn": 3
+      },
+      "last_name": {
+        "precision": 0.9571428571428572,
+        "recall": 0.9925925925925926,
+        "f1": 0.9745454545454545,
+        "support": 135,
+        "tp": 134,
+        "fp": 6,
+        "fn": 1
+      },
+      "other": {
+        "precision": 0.9364089775561097,
+        "recall": 0.6587719298245615,
+        "f1": 0.773429454170958,
+        "support": 1140,
+        "tp": 751,
+        "fp": 51,
+        "fn": 389
+      },
+      "phone_number": {
+        "precision": 0.7377049180327869,
+        "recall": 1.0,
+        "f1": 0.8490566037735848,
+        "support": 45,
+        "tp": 45,
+        "fp": 16,
+        "fn": 0
+      },
+      "street_address": {
+        "precision": 0.8620689655172413,
+        "recall": 0.8928571428571429,
+        "f1": 0.8771929824561403,
+        "support": 28,
+        "tp": 25,
+        "fp": 4,
+        "fn": 3
+      }
+    },
+    "definition": "A true positive requires exact start offset, exact end offset, and exact label."
+  }
+}
